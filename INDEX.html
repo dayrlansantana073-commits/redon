@@ -1,0 +1,1085 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <!-- 
+      A tag viewport é crucial para o layout responsivo/móvel 
+    -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Jogo dos Corpos Redondos</title>
+    <!-- Carrega o Tailwind CSS --><script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Carrega o MathJax para renderizar fórmulas LaTeX --><script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
+    
+    <!-- 
+      Configuração do MathJax e Lógica de "Gatekeeper"
+      Isso garante que o jogo SÓ inicie quando AMBOS o DOM e o MathJax estiverem prontos.
+    -->
+    <script>
+      // Flags globais para rastrear o estado de carregamento
+      window.mathJaxIsReady = false;
+      window.domIsReady = false;
+
+      // Configuração do MathJax
+      window.MathJax = {
+        startup: {
+          ready: () => {
+            console.log('MathJax está pronto.');
+            MathJax.startup.defaultReady();
+            window.mathJaxIsReady = true;
+            // Tenta iniciar o jogo (chama o gatekeeper)
+            tryStartGame();
+          }
+        }
+      };
+
+      // Função "Gatekeeper" que verifica se tudo está pronto
+      function tryStartGame() {
+          // Só executa se AMBAS as flags forem verdadeiras
+          if (window.domIsReady && window.mathJaxIsReady) {
+              console.log('DOM e MathJax prontos. Iniciando o jogo...');
+              // Atraso de 10ms para garantir renderização final
+              setTimeout(startGameLogic, 10);
+          } else {
+              if (!window.domIsReady) console.log('Aguardando o DOM...');
+              if (!window.mathJaxIsReady) console.log('Aguardando MathJax...');
+          }
+      }
+    </script>
+    
+    <!-- Carrega a biblioteca MathJax (assíncrono) -->
+    <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+    
+    <style>
+        /* Estilo para a fonte Inter */
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            /* Previne o "puxar para atualizar" e rolagem da página em excesso no iOS/Android */
+            overscroll-behavior: none;
+        }
+
+        /* CSS para eventos de toque (Touch) 
+          Impede o navegador de tentar rolar a página enquanto o usuário arrasta um item.
+        */
+        #items-container .item-card {
+            touch-action: none;
+        }
+
+        /* Estilos customizados para o Drag and Drop */
+        .dragging {
+            opacity: 0.5;
+            transform: scale(0.95);
+            border-style: dashed;
+        }
+        .drag-over {
+            background-color: #c7d2fe; /* indigo-200 */
+            border-style: solid;
+        }
+        .target-correct {
+            border-color: #16a34a; /* green-600 */
+            background-color: #dcfce7; /* green-100 */
+        }
+        .item-correct {
+            cursor: not-allowed;
+            background-color: #f0fdf4; /* green-50 */
+            opacity: 0.8;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .shake {
+            animation: shake 0.5s cubic-bezier(.36,.07,.19,.97) both;
+            transform: translate3d(0, 0, 0);
+        }
+        @keyframes shake {
+            10%, 90% { transform: translate3d(-1px, 0, 0); }
+            20%, 80% { transform: translate3d(2px, 0, 0); }
+            30%, 50%, 70% { transform: translate3d(-4px, 0, 0); }
+            40%, 60% { transform: translate3d(4px, 0, 0); }
+        }
+        mjx-container {
+            pointer-events: none;
+        }
+
+        /* Compactado para 768px de altura - Ajuste 2 */
+        .item-card {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 3.25rem; /* Reduzido */
+            padding: 0.125rem; /* p-0.5 */
+        }
+        .drop-zone {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 4rem; /* Reduzido */
+            width: 6rem; /* w-24 */
+            padding: 0.125rem;
+            text-align: center;
+            font-size: 0.75rem; /* text-xs */
+        }
+        .math-hidden {
+            visibility: hidden;
+        }
+
+        /* Estilo para botão de resposta selecionado no Nível 2 */
+        .answer-btn.selected {
+            background-color: #4f46e5; /* indigo-600 */
+            color: white;
+            border-color: #312e81; /* indigo-800 */
+        }
+    </style>
+
+    <!-- 
+        TODO O SCRIPT DO JOGO AGORA ESTÁ NO <HEAD>
+        Ele só será chamado pelo "Gatekeeper" (tryStartGame)
+    -->
+    <script>
+        // Esta função contém toda a lógica do jogo
+        function startGameLogic() {
+            
+            // --- Variáveis Globais ---
+            const itemsContainer = document.getElementById('items-container');
+            const targetsContainer = document.getElementById('targets-container');
+            const feedbackMessage = document.getElementById('feedback-message');
+            const resetButton = document.getElementById('reset-button');
+
+            // Elementos do Nível 2
+            const startLevel2Button = document.getElementById('start-level-2-button');
+            const level1Container = document.getElementById('level-1-container');
+            const level2Modal = document.getElementById('level-2-modal');
+            const checkLevel2Button = document.getElementById('check-level-2-button');
+            const playLevel1Button = document.getElementById('play-level-1-button');
+            const level2Feedback = document.getElementById('level-2-feedback');
+            const challenge1Answers = document.getElementById('challenge-1-answers');
+            const challenge2Answers = document.getElementById('challenge-2-answers');
+            
+            // Elementos do Splash Screen
+            const splashScreen = document.getElementById('splash-screen');
+            const startButton = document.getElementById('start-button');
+
+            // Elementos da Tela Final
+            const finalScreen = document.getElementById('final-screen');
+            const restartGameButton = document.getElementById('restart-game-button');
+
+            // Verificação de segurança: Se os elementos principais não carregaram, pare.
+            if (!itemsContainer || !targetsContainer || !feedbackMessage || !resetButton || !level1Container || !level2Modal || !splashScreen || !startButton || !finalScreen || !restartGameButton) {
+                console.error("ERRO CRÍTICO: Elementos principais do jogo não foram encontrados. O DOM pode não estar pronto.");
+                return;
+            }
+            
+            const splashModal = splashScreen.querySelector('.bg-white');
+
+            const shapeNames = {
+                cilindro: "Cilindro",
+                cone: "Cone",
+                esfera: "Esfera",
+                semiesfera: "Semiesfera"
+            };
+
+            let draggableItems = []; // Definido em setupGame
+            let dropZones = []; // Definido em setupGame
+            
+            let draggedItem = null;
+            let correctCount = 0;
+            const totalItems = 12; // 4 corpos + 4 volumes + 4 fórmulas
+            let isResetting = false; // Flag para evitar drops durante o reset
+
+            // Estado Nível 2
+            let level2AnswerC1 = null;
+            let level2AnswerC2 = null;
+            
+            // --- Variáveis para o Polyfill de Toque (Celular) ---
+            let touchDragItem = null; // O item sendo arrastado pelo toque
+            let touchStartX = 0;
+            let touchStartY = 0;
+            let touchClone = null; // O "fantasma" do item arrastado
+
+            // --- Funções Nível 1 (Drag and Drop) ---
+
+            function renderMathAndShow(container = document) {
+                // Renderiza MathJax em um container específico ou no documento inteiro
+                if (typeof MathJax !== 'undefined' && MathJax.typesetPromise) {
+                    MathJax.typesetPromise(container === document ? null : [container]).then(() => {
+                        container.querySelectorAll('.math-hidden').forEach(el => {
+                            el.classList.remove('math-hidden');
+                        });
+                    });
+                } else {
+                    console.error("renderMathAndShow chamada, mas MathJax não está pronto.");
+                    container.querySelectorAll('.math-hidden').forEach(el => {
+                        el.classList.remove('math-hidden');
+                    });
+                }
+            }
+
+
+            // 1. Aleatorizar os itens
+            function shuffleItems() {
+                // Salva o HTML original para o reset
+                if (!itemsContainer.dataset.originalHtml) {
+                    itemsContainer.dataset.originalHtml = itemsContainer.innerHTML;
+                }
+                
+                let itemsToShuffle = Array.from(itemsContainer.querySelectorAll('.item-card'));
+
+                for (let i = itemsToShuffle.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [itemsToShuffle[i], itemsToShuffle[j]] = [itemsToShuffle[j], itemsToShuffle[i]];
+                }
+                // Limpa o container e adiciona os itens embaralhados
+                itemsContainer.innerHTML = '';
+                itemsToShuffle.forEach(item => itemsContainer.appendChild(item));
+                
+                // Re-renderiza MathJax após embaralhar e adicionar
+                renderMathAndShow(itemsContainer);
+            }
+
+            // 2. Adicionar Event Listeners para os Itens Arrastáveis
+            function addDragListeners() {
+                draggableItems = Array.from(itemsContainer.querySelectorAll('.item-card'));
+                draggableItems.forEach(item => {
+                    // Garante que o item está arrastável (após reset)
+                    item.draggable = true;
+                    item.classList.remove('item-correct');
+                    
+                    // Eventos de Mouse
+                    item.addEventListener('dragstart', handleDragStart);
+                    item.addEventListener('dragend', handleDragEnd);
+                    
+                    // Eventos de Toque (Celular)
+                    item.addEventListener('touchstart', handleTouchStart, { passive: false });
+                });
+                
+                // Listeners globais para o movimento e fim do toque
+                document.addEventListener('touchmove', handleTouchMove, { passive: false });
+                document.addEventListener('touchend', handleTouchEnd);
+            }
+
+            // 3. Adicionar Event Listeners para as Zonas de Soltar
+            function addDropListeners() {
+                dropZones = Array.from(targetsContainer.querySelectorAll('.drop-zone'));
+                dropZones.forEach(zone => {
+                    // Eventos de Mouse
+                    zone.addEventListener('dragover', handleDragOver);
+                    zone.addEventListener('dragleave', handleDragLeave);
+                    zone.addEventListener('drop', handleDrop);
+                });
+            }
+
+            // --- Funções de Evento (MOUSE) ---
+
+            function handleDragStart(e) {
+                if (isResetting) {
+                    e.preventDefault();
+                    return;
+                }
+                draggedItem = this;
+                setTimeout(() => this.classList.add('dragging'), 0);
+            }
+
+            function handleDragEnd() {
+                this.classList.remove('dragging');
+                draggedItem = null;
+            }
+
+            function handleDragOver(e) {
+                e.preventDefault(); 
+                if (this.childElementCount === 0 && !isResetting) {
+                     this.classList.add('drag-over');
+                }
+            }
+
+            function handleDragLeave() {
+                this.classList.remove('drag-over');
+            }
+
+            function handleDrop(e) {
+                e.preventDefault();
+                this.classList.remove('drag-over');
+
+                if (!draggedItem || this.childElementCount > 0 || isResetting) {
+                    return;
+                }
+                // A lógica de soltar é centralizada
+                processDrop(this, draggedItem);
+            }
+            
+            // --- Funções de Evento (TOQUE/CELULAR) ---
+            
+            function handleTouchStart(e) {
+                if (isResetting || this.classList.contains('item-correct')) {
+                    return;
+                }
+                // Previne o "scroll" da página
+                e.preventDefault();
+                
+                touchDragItem = this;
+                
+                // Pega as coordenadas iniciais
+                const touch = e.touches[0];
+                touchStartX = touch.clientX;
+                touchStartY = touch.clientY;
+
+                // Cria um "fantasma" visual para arrastar
+                touchClone = this.cloneNode(true);
+                touchClone.style.position = 'absolute';
+                touchClone.style.opacity = '0.7';
+                touchClone.style.pointerEvents = 'none'; // Não pode ser clicado
+                touchClone.style.zIndex = '1000';
+                touchClone.style.width = `${this.offsetWidth}px`;
+                touchClone.style.height = `${this.offsetHeight}px`;
+                document.body.appendChild(touchClone);
+                
+                // Posiciona o clone
+                moveTouchClone(touch.clientX, touch.clientY);
+                
+                // O item original fica semi-transparente
+                this.classList.add('dragging');
+            }
+            
+            function handleTouchMove(e) {
+                if (!touchDragItem || isResetting) {
+                    return;
+                }
+                // Previne o scroll
+                e.preventDefault(); 
+                
+                const touch = e.touches[0];
+                
+                // Move o "fantasma"
+                moveTouchClone(touch.clientX, touch.clientY);
+                
+                // Destaca a zona de soltar
+                const targetZone = getTouchTargetZone(touch.clientX, touch.clientY);
+                dropZones.forEach(zone => {
+                    if (zone === targetZone && zone.childElementCount === 0) {
+                        zone.classList.add('drag-over');
+                    } else {
+                        zone.classList.remove('drag-over');
+                    }
+                });
+            }
+            
+            function handleTouchEnd(e) {
+                if (!touchDragItem || isResetting) {
+                    return;
+                }
+                
+                // Pega a coordenada final
+                const touch = e.changedTouches[0];
+                
+                // Encontra a zona de soltar
+                const targetZone = getTouchTargetZone(touch.clientX, touch.clientY);
+                
+                // Limpa o "fantasma" e o item original
+                if (touchClone) {
+                    document.body.removeChild(touchClone);
+                    touchClone = null;
+                }
+                touchDragItem.classList.remove('dragging');
+                
+                // Remove o destaque de todas as zonas
+                dropZones.forEach(zone => zone.classList.remove('drag-over'));
+
+                // Verifica se soltou em uma zona válida
+                if (targetZone && targetZone.childElementCount === 0) {
+                    // Processa a lógica do jogo
+                    processDrop(targetZone, touchDragItem);
+                }
+                
+                // Limpa o item de toque
+                touchDragItem = null;
+            }
+            
+            // --- Funções Auxiliares (Toque) ---
+            
+            function moveTouchClone(x, y) {
+                if (!touchClone) return;
+                // Posiciona o clone centralizado no dedo/toque
+                touchClone.style.left = `${x - (touchClone.offsetWidth / 2)}px`;
+                touchClone.style.top = `${y - (touchClone.offsetHeight / 2)}px`;
+            }
+
+            function getTouchTargetZone(x, y) {
+                // Descobre em qual zona de soltar o toque (x, y) está
+                for (const zone of dropZones) {
+                    const rect = zone.getBoundingClientRect();
+                    if (x > rect.left && x < rect.right && y > rect.top && y < rect.bottom) {
+                        // Só retorna a zona se ela estiver vazia
+                        if (zone.childElementCount === 0) {
+                            return zone;
+                        }
+                    }
+                }
+                return null;
+            }
+
+            // --- LÓGICA CENTRALIZADA DE DROP (Mouse e Toque) ---
+            
+            function processDrop(targetZone, droppedItem) {
+                const targetCard = targetZone.closest('.bg-white'); // O cartão de alvo (Alvo 1, 2, etc.)
+                const targetZoneType = targetZone.dataset.type; // O tipo da caixa (shape, volume, formula)
+                
+                // Verificação de segurança
+                if (!targetCard) {
+                    console.error("Não foi possível encontrar o 'targetCard' (pai).");
+                    return;
+                }
+                
+                const itemShape = droppedItem.dataset.shape; // O corpo do item (cilindro, cone, etc.)
+                const itemType = droppedItem.dataset.type; // O tipo do item (shape, volume, formula)
+
+                const definedShape = targetCard.dataset.targetShape;
+
+                if (!definedShape) {
+                    // 1. PRIMEIRO ITEM A SER SOLTO NESTE ALVO
+                    // Verifica se o TIPO do item bate com o TIPO da caixa
+                    if (targetZoneType === itemType) {
+                        // Correto! Define o shape deste alvo.
+                        targetCard.dataset.targetShape = itemShape;
+
+                        // MUDANÇA: Atualiza o título do alvo
+                        const titleElement = targetCard.querySelector('h2');
+                        if (titleElement) {
+                            titleElement.textContent = shapeNames[itemShape] || "Alvo"; // Usa o nome mapeado
+                        }
+                        handleCorrectDrop(targetZone, droppedItem);
+                    } else {
+                        // Incorreto (ex: soltou volume na caixa de shape)
+                        handleIncorrectDrop(targetZone);
+                    }
+                } else {
+                    // 2. ALVO JÁ DEFINIDO (itens subsequentes)
+                    // Verifica se o CORPO e o TIPO do item batem
+                    if (itemShape === definedShape && targetZoneType === itemType) {
+                        // Correto!
+                        handleCorrectDrop(targetZone, droppedItem);
+                    } else {
+                        // Incorreto (corpo errado ou tipo errado)
+                        handleIncorrectDrop(targetZone);
+                    }
+                }
+            }
+            
+            // --- Funções de Lógica (Drop) ---
+
+            function handleCorrectDrop(targetZone, item) {
+                targetZone.innerHTML = ''; // Limpa o texto (Corpo, Volume, Fórmula)
+                targetZone.appendChild(item);
+                
+                targetZone.classList.add('target-correct');
+                item.classList.add('item-correct');
+                
+                // Desativa tanto o mouse quanto o toque
+                item.draggable = false;
+                item.removeEventListener('touchstart', handleTouchStart); 
+                
+                correctCount++;
+                showFeedback('Correto!', 'success');
+                checkWin();
+            }
+
+            function handleIncorrectDrop(targetZone) {
+                isResetting = true; // Bloqueia novos drops
+                showFeedback('Incorreto! O jogo será reiniciado.', 'error');
+                
+                // Trava os itens
+                draggableItems.forEach(item => item.draggable = false);
+                
+                // Animação de shake no alvo errado
+                if (targetZone) {
+                    targetZone.classList.add('shake');
+                }
+                
+                setTimeout(() => {
+                    resetGame();
+                    isResetting = false; // Libera os drops após o reset
+                }, 1500); // Delay de 1.5s
+            }
+
+            // 4. Feedback e Verificação de Vitória
+            function showFeedback(message, type) {
+                if (!feedbackMessage) return; // Segurança
+                feedbackMessage.textContent = message;
+                if (type === 'success') {
+                    feedbackMessage.className = 'text-lg font-semibold h-7 mb-1 transition-all text-green-600';
+                } else if (type === 'error') {
+                    feedbackMessage.className = 'text-lg font-semibold h-7 mb-1 transition-all text-red-600';
+                } else if (type === 'win') {
+                     feedbackMessage.className = 'text-lg font-semibold h-7 mb-1 transition-all text-indigo-700';
+                }
+                
+                // Não limpa a msg de erro (pois vai resetar) ou vitória
+                if (type === 'success') {
+                    setTimeout(() => {
+                        if (feedbackMessage.textContent === message) {
+                             feedbackMessage.textContent = '';
+                        }
+                    }, 1500);
+                }
+            }
+
+            function checkWin() {
+                if (correctCount === totalItems) {
+                    showFeedback('Parabéns! Você completou o Nível 1!', 'win');
+                    if (resetButton) resetButton.classList.remove('hidden');
+                    if (startLevel2Button) startLevel2Button.classList.remove('hidden'); // MOSTRA O BOTÃO NÍVEL 2
+                }
+            }
+
+            // 5. Função de Reset
+            function resetGame() {
+                if (feedbackMessage) feedbackMessage.textContent = '';
+                if (resetButton) resetButton.classList.add('hidden');
+                if (startLevel2Button) startLevel2Button.classList.add('hidden'); // ESCONDE O BOTÃO NÍVEL 2
+                correctCount = 0;
+
+                // Limpa as zonas de soltar
+                dropZones.forEach(zone => {
+                    const type = zone.dataset.type;
+                    if (type === 'volume') {
+                        zone.innerHTML = 'Volume';
+                    } else if (type === 'formula') {
+                        zone.innerHTML = 'Fórmula';
+                    } else if (type === 'shape') {
+                        zone.innerHTML = 'Corpo';
+                    }
+                    zone.classList.remove('target-correct', 'shake');
+                });
+
+                // Limpa os shapes definidos E OS TÍTULOS dos alvos
+                if (targetsContainer) {
+                    targetsContainer.querySelectorAll('.bg-white').forEach((card, index) => {
+                        delete card.dataset.targetShape;
+                        
+                        // Reseta o título para "Alvo X"
+                        const titleElement = card.querySelector('h2');
+                        if (titleElement) {
+                            titleElement.textContent = `Alvo ${index + 1}`;
+                        }
+                    });
+                }
+                
+                // Restaura o container de itens
+                if (itemsContainer && itemsContainer.dataset.originalHtml) {
+                    itemsContainer.innerHTML = itemsContainer.dataset.originalHtml;
+                }
+                
+                // Re-embaralha e re-adiciona listeners (inclusive de toque)
+                setupGame();
+            }
+
+            // 6. Inicialização Nível 1
+            function setupGame() {
+                shuffleItems();
+                addDragListeners();
+                addDropListeners();
+            }
+            
+            if (resetButton) {
+                resetButton.addEventListener('click', resetGame);
+            }
+            
+            // --- Funções NíVEL 2 ---
+
+            function showLevel2() {
+                if (level1Container) level1Container.classList.add('hidden');
+                if (level2Modal) {
+                    level2Modal.classList.remove('hidden');
+                    level2Modal.classList.add('flex');
+                    // Renderiza o MathJax ESPECIFICAMENTE para o modal Nível 2
+                    renderMathAndShow(level2Modal);
+                }
+            }
+
+            function showLevel1() {
+                if (level2Modal) {
+                    level2Modal.classList.add('hidden');
+                    level2Modal.classList.remove('flex');
+                }
+                if (level1Container) {
+                    level1Container.classList.remove('hidden');
+                }
+                
+                // Reseta o Nível 2
+                resetLevel2();
+                
+                // Reseta o Nível 1
+                resetGame();
+            }
+            
+            function selectAnswer(e) {
+                const selectedBtn = e.currentTarget;
+                const group = selectedBtn.dataset.group;
+                
+                // Salva a resposta
+                if (group === 'c1') {
+                    level2AnswerC1 = selectedBtn.dataset.value;
+                } else if (group === 'c2') {
+                    level2AnswerC2 = selectedBtn.dataset.value;
+                }
+
+                // Remove 'selected' de outros botões no mesmo grupo
+                const buttonsInGroup = document.querySelectorAll(`.answer-btn[data-group="${group}"]`);
+                buttonsInGroup.forEach(btn => btn.classList.remove('selected'));
+                
+                // Adiciona 'selected' ao botão clicado
+                selectedBtn.classList.add('selected');
+            }
+
+            function checkLevel2Answers() {
+                const isC1Correct = level2AnswerC1 === '4';
+                const isC2Correct = level2AnswerC2 === '1/3';
+
+                if (level2Feedback) {
+                    if (isC1Correct && isC2Correct) {
+                        // Correto! Em vez de mostrar o feedback, chama a tela final
+                        // Atraso de 500ms para o jogador ver a seleção
+                        setTimeout(showFinalScreen, 500); 
+                    } else {
+                        let feedback = 'Quase lá! ';
+                        if (!isC1Correct) feedback += 'Revise o Desafio 1. ';
+                        if (!isC2Correct) feedback += 'Revise o Desafio 2.';
+                        level2Feedback.textContent = feedback;
+                        level2Feedback.className = 'text-center font-semibold text-xs h-4 mb-1 text-red-600';
+                    }
+                }
+            }
+            
+            function resetLevel2() {
+                // Limpa botões selecionados
+                document.querySelectorAll('.answer-btn.selected').forEach(btn => {
+                    btn.classList.remove('selected');
+                });
+                // Limpa respostas e feedback
+                level2AnswerC1 = null;
+                level2AnswerC2 = null;
+                if (level2Feedback) {
+                    level2Feedback.textContent = '';
+                    level2Feedback.className = 'text-center font-semibold text-xs h-4 mb-1';
+                }
+            }
+
+
+            // --- Funções da Tela Final ---
+            function showFinalScreen() {
+                if (level2Modal) {
+                    level2Modal.classList.add('hidden');
+                    level2Modal.classList.remove('flex');
+                }
+                if (finalScreen) {
+                    finalScreen.classList.remove('hidden');
+                    finalScreen.classList.add('flex');
+                }
+            }
+
+            function restartToSplash() {
+                // 1. Esconde a tela final
+                if (finalScreen) {
+                    finalScreen.classList.add('hidden');
+                    finalScreen.classList.remove('flex');
+                }
+                
+                // 2. Reseta Nível 1 e 2
+                resetLevel2();
+                resetGame(); // resetGame já lida com o Nível 1
+
+                // 3. Mostra a tela de regras (splash)
+                if (splashScreen && splashModal) {
+                    splashScreen.classList.remove('hidden', 'opacity-0');
+                    splashScreen.classList.add('flex');
+                    splashModal.classList.remove('scale-95'); // Reseta a animação
+                }
+            }
+
+
+            // --- INICIALIZAÇÃO GERAL ---
+            
+            // Início real do Nível 1
+            setupGame();
+
+            // Listener do Splash Screen
+            if (startButton && splashScreen && splashModal) {
+                // Usamos 'click' E 'touchend' para máxima compatibilidade
+                const startHandler = (e) => {
+                    e.preventDefault(); // Impede duplo clique/toque
+                    // Adiciona classes para a animação de fade/scale out
+                    splashScreen.classList.add('opacity-0');
+                    splashModal.classList.add('scale-95');
+
+                    // Esconde o modal após a animação terminar
+                    setTimeout(() => {
+                        splashScreen.classList.add('hidden');
+                    }, 300); // Duração da transição
+                };
+                startButton.addEventListener('click', startHandler);
+                startButton.addEventListener('touchend', startHandler);
+            } else {
+                console.warn("Elementos do Splash Screen não encontrados.");
+            }
+
+            // Adiciona listeners dos botões Nível 2
+            if (startLevel2Button) {
+                startLevel2Button.addEventListener('click', showLevel2);
+                startLevel2Button.addEventListener('touchend', (e) => { e.preventDefault(); showLevel2(); });
+            }
+            if (playLevel1Button) {
+                playLevel1Button.addEventListener('click', showLevel1);
+                playLevel1Button.addEventListener('touchend', (e) => { e.preventDefault(); showLevel1(); });
+            }
+            if (checkLevel2Button) {
+                checkLevel2Button.addEventListener('click', checkLevel2Answers);
+                checkLevel2Button.addEventListener('touchend', (e) => { e.preventDefault(); checkLevel2Answers(); });
+            }
+            
+            // Adiciona listeners dos botões de resposta Nível 2
+            document.querySelectorAll('.answer-btn').forEach(btn => {
+                const answerHandler = (e) => {
+                    e.preventDefault();
+                    selectAnswer(e);
+                };
+                btn.addEventListener('click', answerHandler);
+                btn.addEventListener('touchend', answerHandler);
+            });
+
+            // Listener do botão de restart final
+            if (restartGameButton) {
+                restartGameButton.addEventListener('click', restartToSplash);
+                restartGameButton.addEventListener('touchend', (e) => { e.preventDefault(); restartToSplash(); });
+            }
+        }
+
+        // Listener do DOM (para iniciar o jogo)
+        // Isso dispara o "gatekeeper"
+        document.addEventListener('DOMContentLoaded', () => {
+            console.log('DOM está pronto.');
+            window.domIsReady = true;
+            tryStartGame();
+        });
+    </script>
+
+</head>
+<body class="bg-gray-100 min-h-screen flex flex-col items-center justify-center p-1">
+
+    <!-- MODAL DE INSTRUÇÕES (TELA INICIAL) - MAIS COMPACTO -->
+    <div id="splash-screen" class="fixed inset-0 bg-gray-900 bg-opacity-80 flex items-center justify-center z-50 p-4 transition-opacity duration-300">
+        <!-- Conteúdo do Modal (p-4 md:p-6) -->
+        <div class="bg-white rounded-lg shadow-2xl p-4 md:p-6 max-w-lg w-full text-center transform scale-100 transition-transform duration-300">
+            <!-- Título (mb-2) -->
+            <h2 class="text-xl md:text-2xl font-bold text-indigo-700 mb-2">Bem-vindo!</h2>
+            <!-- Subtítulo (mb-3) -->
+            <h3 class="text-lg font-semibold text-gray-800 mb-3">Instruções do Jogo</h3>
+            <!-- Lista (space-y-2, mb-6) -->
+            <ul class="text-left space-y-2 text-gray-700 mb-6">
+                <li class="flex items-start">
+                    <span class="text-indigo-600 font-bold mr-2 mt-1">&#10148;</span>
+                    <span class="text-sm md:text-base">O jogo possui 4 alvos (Alvo 1, Alvo 2, etc.) e 12 itens (corpos, volumes e fórmulas).</span>
+                </li>
+                <li class="flex items-start">
+                    <span class="text-indigo-600 font-bold mr-2 mt-1">&#10148;</span>
+                    <span class="text-sm md:text-base">Arraste um item para uma caixa vazia. O <strong>primeiro item</strong> define o que aquele alvo será.</span>
+                </li>
+                 <li class="flex items-start">
+                    <span class="text-indigo-600 font-bold mr-2 mt-1">&#10148;</span>
+                    <span class="text-sm md:text-base">O título (Ex: "Alvo 1") mudará para o nome do corpo (Ex: "Cilindro").</span>
+                </li>
+                <li class="flex items-start">
+                    <span class="text-indigo-600 font-bold mr-2 mt-1">&#10148;</span>
+                    <span class="text-sm md:text-base">Complete as outras duas caixas daquele alvo com os itens correspondentes.</span>
+                </li>
+                <li class="flex items-start">
+                    <span class="text-red-600 font-bold mr-2 mt-1">&#10008;</span>
+                    <span class="text-sm md:text-base"><strong>Cuidado:</strong> Se você errar, o jogo reinicia e embaralha tudo!</span>
+                </li>
+            </ul>
+            <!-- Botão (px-8 py-2, text-base) -->
+            <button id="start-button" class="bg-indigo-600 text-white px-8 py-2 rounded-lg font-semibold text-base shadow-md hover:bg-indigo-700 transition-all transform hover:scale-105">
+                Começar a Jogar!
+            </button>
+        </div>
+    </div>
+    <!-- FIM DO MODAL DE INSTRUÇÕES -->
+
+
+    <!-- MODAL DO NÍVEL 2 (ULTRA COMPACTADO PARA 768px) -->
+    <div id="level-2-modal" class="fixed inset-0 bg-gray-800 bg-opacity-90 z-40 p-1 overflow-y-auto items-center justify-center hidden">
+        <div class="bg-white rounded-lg shadow-2xl p-2 max-w-xl w-full transform scale-100 transition-transform duration-300">
+            <h2 class="text-lg font-bold text-indigo-700 mb-1 text-center">Nível 2: Compare e Pense</h2>
+            
+            <!-- Desafio 1: Raio do Cilindro (Compactado) -->
+            <div class="mb-1 border-b pb-1">
+                <h3 class="text-sm font-semibold text-gray-800 mb-1">Desafio 1: O Raio Dobrado</h3>
+                <p class="text-xs text-gray-700 mb-1">Se o raio do cilindro dobrar (de 'r' para '2r') e a altura for mantida, o volume aumenta quantas vezes? <span class="math-hidden">\(V = \pi r^2 h\)</span></p>
+                
+                <!-- Comparação Visual (Menor) -->
+                <div class="flex justify-center items-end gap-4 my-1 h-24">
+                    <!-- Cilindro 1 -->
+                    <div class="text-center">
+                        <svg class="w-12 h-20" viewBox="0 0 80 120" fill="#6366f1" stroke="#4338ca" stroke-width="2">
+                            <ellipse cx="40" cy="15" rx="30" ry="10"/>
+                            <rect x="10" y="15" width="60" height="90"/>
+                            <ellipse cx="40" cy="105" rx="30" ry="10"/>
+                        </svg>
+                        <span class="font-semibold text-xs">Raio 'r'</span>
+                    </div>
+                    <!-- Cilindro 2 -->
+                    <div class="text-center">
+                        <svg class="w-24 h-20" viewBox="0 0 160 120" fill="#6366f1" stroke="#4338ca" stroke-width="2">
+                            <ellipse cx="80" cy="15" rx="60" ry="10"/>
+                            <rect x="20" y="15" width="120" height="90"/>
+                            <ellipse cx="80" cy="105" rx="60" ry="10"/>
+                        </svg>
+                        <span class="font-semibold text-xs">Raio '2r'</span>
+                    </div>
+                </div>
+
+                <!-- Respostas C1 (Menor) -->
+                <div class="flex justify-center gap-2 mt-1" id="challenge-1-answers">
+                    <button class="answer-btn border-2 border-gray-300 bg-white text-gray-700 px-2 py-0.5 rounded-md font-medium text-xs transition-all" data-group="c1" data-value="2">
+                        2 vezes
+                    </button>
+                    <button class="answer-btn border-2 border-gray-300 bg-white text-gray-700 px-2 py-0.5 rounded-md font-medium text-xs transition-all" data-group="c1" data-value="4">
+                        4 vezes
+                    </button>
+                    <button class="answer-btn border-2 border-gray-300 bg-white text-gray-700 px-2 py-0.5 rounded-md font-medium text-xs transition-all" data-group="c1" data-value="8">
+                        8 vezes
+                    </button>
+                </div>
+            </div>
+
+            <!-- Desafio 2: Cone vs Cilindro (Compactado) -->
+            <div class="mb-1">
+                <h3 class="text-sm font-semibold text-gray-800 mb-1">Desafio 2: Cone vs. Cilindro</h3>
+                <p class="text-xs text-gray-700 mb-1">Qual é a relação correta entre o volume do cone e do cilindro de mesmo raio e altura?</p>
+                
+                <!-- Comparação Visual (Menor) -->
+                <div class="flex justify-center items-center my-1 h-24">
+                    <svg class="w-20 h-24" viewBox="0 0 100 120">
+                        <!-- Cilindro (Contorno) -->
+                        <ellipse cx="50" cy="15" rx="40" ry="10" fill="none" stroke="#a5b4fc" stroke-width="2"/>
+                        <path d="M10 15 V 105" stroke="#a5b4fc" stroke-width="2"/>
+                        <path d="M90 15 V 105" stroke="#a5b4fc" stroke-width="2"/>
+                        <ellipse cx="50" cy="105" rx="40" ry="10" fill="none" stroke="#a5b4fc" stroke-width="2"/>
+                        
+                        <!-- Cone (Preenchido) -->
+                        <ellipse cx="50" cy="105" rx="40" ry="10" fill="#6366f1" stroke="#4338ca" stroke-width="2"/>
+                        <path d="M10 105 L 50 15 L 90 105 Z" fill="#6366f1" stroke="#4338ca" stroke-width="2"/>
+                    </svg>
+                </div>
+                
+                 <!-- Respostas C2 (Menor e com MathJax) -->
+                <div class="flex flex-col sm:flex-row justify-center gap-2" id="challenge-2-answers">
+                    <button class="answer-btn border-2 border-gray-300 bg-white text-gray-700 px-2 py-0.5 rounded-md font-medium text-xs transition-all" data-group="c2" data-value="1/2">
+                        <span class="math-hidden">\(V_{cone} = \frac{1}{2} V_{cilindro}\)</span>
+                    </button>
+                    <button class="answer-btn border-2 border-gray-300 bg-white text-gray-700 px-2 py-0.5 rounded-md font-medium text-xs transition-all" data-group="c2" data-value="1/3">
+                        <span class="math-hidden">\(V_{cone} = \frac{1}{3} V_{cilindro}\)</span>
+                    </button>
+                    <button class="answer-btn border-2 border-gray-300 bg-white text-gray-700 px-2 py-0.5 rounded-md font-medium text-xs transition-all" data-group="c2" data-value="1/4">
+                        <span class="math-hidden">\(V_{cone} = \frac{1}{4} V_{cilindro}\)</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Feedback Nível 2 e Botões (Compactado) -->
+            <div id="level-2-feedback" class="text-center font-semibold text-xs h-4 mb-1"></div>
+            <div class="flex flex-col sm:flex-row justify-center gap-2">
+                <button id="check-level-2-button" class="bg-green-600 text-white px-3 py-1 rounded-lg font-semibold shadow-md hover:bg-green-700 text-xs transition-all">
+                    Verificar Respostas
+                </button>
+                <button id="play-level-1-button" class="bg-indigo-600 text-white px-3 py-1 rounded-lg font-semibold shadow-md hover:bg-indigo-700 text-xs transition-all">
+                    Jogar Nível 1 Novamente
+                </button>
+            </div>
+        </div>
+    </div>
+    <!-- FIM DO MODAL NÍVEL 2 -->
+
+
+    <!-- MODAL FINAL (PARABÉNS) -->
+    <div id="final-screen" class="fixed inset-0 bg-gray-900 bg-opacity-80 flex items-center justify-center z-50 p-4 transition-opacity duration-300 hidden">
+        <div class="bg-white rounded-lg shadow-2xl p-6 md:p-8 max-w-lg w-full text-center transform scale-100 transition-transform duration-300">
+            <h2 class="text-2xl md:text-3xl font-bold text-green-600 mb-4">Parabéns!</h2>
+            <p class="text-lg text-gray-700 mb-6">Você completou todos os níveis e dominou os corpos redondos!</p>
+            <button id="restart-game-button" class="bg-indigo-600 text-white px-8 py-2 rounded-lg font-semibold text-base shadow-md hover:bg-indigo-700 transition-all transform hover:scale-105">
+                Jogar Novamente
+            </button>
+        </div>
+    </div>
+    <!-- FIM DO MODAL FINAL -->
+
+
+    <!-- CONTAINER DO NÍVEL 1 (PARA ESCONDER FACILMENTE) -->
+    <div id="level-1-container" class="w-full max-w-7xl mx-auto flex flex-col h-full">
+        <!-- Cabeçalho --><header class="text-center mb-1">
+            <h1 class="text-2xl md:text-3xl font-bold text-gray-800">Jogo dos Corpos Redondos</h1>
+            <p class="text-base text-gray-600">Combine o corpo, o volume e a fórmula. Se errar, o jogo reinicia!</p>
+        </header>
+
+        <!-- Container do Topo: Corpos e Alvos --><div id="targets-container" class="w-full grid grid-cols-1 md:grid-cols-2 gap-1 mb-1">
+            
+            <!-- Alvo 1 (Genérico) -->
+            <div class="bg-white p-1 rounded-lg shadow-md flex flex-row items-center justify-between">
+                <h2 class="text-lg font-semibold text-indigo-700 px-2">Alvo 1</h2>
+                <!-- Zonas de Soltar --><div class="flex flex-row gap-1">
+                    <div class="drop-zone bg-gray-50 border-2 border-dashed border-gray-300 rounded-lg text-gray-500 transition-all" data-type="shape">
+                        Corpo
+                    </div>
+                    <div class="drop-zone bg-gray-50 border-2 border-dashed border-gray-300 rounded-lg text-gray-500 transition-all" data-type="volume">
+                        Volume
+                    </div>
+                    <div class="drop-zone bg-gray-50 border-2 border-dashed border-gray-300 rounded-lg text-gray-500 transition-all" data-type="formula">
+                        Fórmula
+                    </div>
+                </div>
+            </div>
+
+            <!-- Alvo 2 (Genérico) --><div class="bg-white p-1 rounded-lg shadow-md flex flex-row items-center justify-between">
+                <h2 class="text-lg font-semibold text-indigo-700 px-2">Alvo 2</h2>
+                <!-- Zonas de Soltar --><div class="flex flex-row gap-1">
+                    <div class="drop-zone bg-gray-50 border-2 border-dashed border-gray-300 rounded-lg text-gray-500 transition-all" data-type="shape">
+                        Corpo
+                    </div>
+                    <div class="drop-zone bg-gray-50 border-2 border-dashed border-gray-300 rounded-lg text-gray-500 transition-all" data-type="volume">
+                        Volume
+                    </div>
+                    <div class="drop-zone bg-gray-50 border-2 border-dashed border-gray-300 rounded-lg text-gray-500 transition-all" data-type="formula">
+                        Fórmula
+                    </div>
+                </div>
+            </div>
+
+            <!-- Alvo 3 (Genérico) --><div class="bg-white p-1 rounded-lg shadow-md flex flex-row items-center justify-between">
+                <h2 class="text-lg font-semibold text-indigo-700 px-2">Alvo 3</h2>
+                <!-- Zonas de Soltar --><div class="flex flex-row gap-1">
+                    <div class="drop-zone bg-gray-50 border-2 border-dashed border-gray-300 rounded-lg text-gray-500 transition-all" data-type="shape">
+                        Corpo
+                    </div>
+                    <div class="drop-zone bg-gray-50 border-2 border-dashed border-gray-300 rounded-lg text-gray-500 transition-all" data-type="volume">
+                        Volume
+                    </div>
+                    <div class="drop-zone bg-gray-50 border-2 border-dashed border-gray-300 rounded-lg text-gray-500 transition-all" data-type="formula">
+                        Fórmula
+                    </div>
+                </div>
+            </div>
+
+            <!-- Alvo 4 (Genérico) --><div class="bg-white p-1 rounded-lg shadow-md flex flex-row items-center justify-between">
+                <h2 class="text-lg font-semibold text-indigo-700 px-2">Alvo 4</h2>
+                <!-- Zonas de Soltar --><div class="flex flex-row gap-1">
+                    <div class="drop-zone bg-gray-50 border-2 border-dashed border-gray-300 rounded-lg text-gray-500 transition-all" data-type="shape">
+                        Corpo
+                    </div>
+                    <div class="drop-zone bg-gray-50 border-2 border-dashed border-gray-300 rounded-lg text-gray-500 transition-all" data-type="volume">
+                        Volume
+                    </div>
+                    <div class="drop-zone bg-gray-50 border-2 border-dashed border-gray-300 rounded-lg text-gray-500 transition-all" data-type="formula">
+                        Fórmula
+                    </div>
+                </div>
+            </div>
+
+        </div> <!-- Fim da Coluna de Alvos (Topo) --><!-- Container da Base: Itens Arrastáveis (Compactados) --><div class="bg-gray-200 p-2 rounded-lg shadow-inner mt-auto"> <!-- mt-auto para empurrar para baixo --><h3 class="text-base font-semibold text-gray-700 mb-2 text-center">Arraste os Itens Abaixo</h3>
+            <div id="items-container" class="w-full grid grid-cols-6 gap-1">
+                
+                <!-- Coluna 1: Silhuetas -->
+                <div class="item-card bg-white rounded-lg shadow-sm cursor-grab active:cursor-grabbing transition-all hover:shadow-md" draggable="true" data-shape="cilindro" data-type="shape">
+                    <svg class="w-8 h-8 text-gray-700" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="3">
+                        <ellipse cx="50" cy="20" rx="40" ry="10"/>
+                        <ellipse cx="50" cy="80" rx="40" ry="10" stroke-dasharray="5 5"/>
+                        <path d="M10 20 V 80"/>
+                        <path d="M90 20 V 80"/>
+                        <ellipse cx="50" cy="80" rx="40" ry="10" stroke-dasharray="0" pathLength="1" style="stroke-dashoffset: 0.5;"/>
+                    </svg>
+                </div>
+                <div class="item-card bg-white rounded-lg shadow-sm cursor-grab active:cursor-grabbing transition-all hover:shadow-md" draggable="true" data-shape="cone" data-type="shape">
+                    <svg class="w-8 h-8 text-gray-700" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="3">
+                        <ellipse cx="50" cy="80" rx="40" ry="10"/>
+                        <path d="M10 80 L 50 10 L 90 80"/>
+                    </svg>
+                </div>
+                 <div class="item-card bg-white rounded-lg shadow-sm cursor-grab active:cursor-grabbing transition-all hover:shadow-md" draggable="true" data-shape="esfera" data-type="shape">
+                    <svg class="w-8 h-8 text-gray-700" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="3">
+                        <circle cx="50" cy="50" r="40"/>
+                        <ellipse cx="50" cy="50" rx="20" ry="40" stroke-dasharray="5 5"/>
+                    </svg>
+                </div>
+                 <div class="item-card bg-white rounded-lg shadow-sm cursor-grab active:cursor-grabbing transition-all hover:shadow-md" draggable="true" data-shape="semiesfera" data-type="shape">
+                     <svg class="w-8 h-8 text-gray-700" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="3">
+                        <path d="M10 50 A 40 40 0 0 1 90 50"/>
+                        <path d="M10 50 H 90"/>
+                    </svg>
+                </div>
+
+                <!-- Coluna 2: Volumes -->
+                <div class="item-card bg-white rounded-lg shadow-sm cursor-grab active:cursor-grabbing transition-all hover:shadow-md" draggable="true" data-shape="esfera" data-type="volume">
+                    <svg class="w-8 h-8" viewBox="0 0 100 100" fill="#6366f1" stroke="#4338ca" stroke-width="2">
+                         <circle cx="50" cy="50" r="40"/>
+                    </svg>
+                </div>
+                <div class="item-card bg-white rounded-lg shadow-sm cursor-grab active:cursor-grabbing transition-all hover:shadow-md" draggable="true" data-shape="semiesfera" data-type="volume">
+                    <svg class="w-8 h-8" viewBox="0 0 100 100" fill="#6366f1" stroke="#4338ca" stroke-width="2">
+                        <path d="M10 50 A 40 40 0 0 1 90 50 Z"/>
+                    </svg>
+                </div>
+                <div class="item-card bg-white rounded-lg shadow-sm cursor-grab active:cursor-grabbing transition-all hover:shadow-md" draggable="true" data-shape="cilindro" data-type="volume">
+                    <svg class="w-8 h-8" viewBox="0 0 100 100" fill="#6366f1" stroke="#4338ca" stroke-width="2">
+                        <ellipse cx="50" cy="20" rx="40" ry="10"/>
+                        <rect x="10" y="20" width="80" height="60"/>
+                        <ellipse cx="50" cy="80" rx="40" ry="10"/>
+                    </svg>
+                </div>
+                <div class="item-card bg-white rounded-lg shadow-sm cursor-grab active:cursor-grabbing transition-all hover:shadow-md" draggable="true" data-shape="cone" data-type="volume">
+                    <svg class="w-8 h-8" viewBox="0 0 100 100" fill="#6366f1" stroke="#4338ca" stroke-width="2">
+                        <ellipse cx="50" cy="80" rx="40" ry="10"/>
+                        <path d="M10 80 L 50 10 L 90 80 Z"/>
+                    </svg>
+                </div>
+
+                <!-- Coluna 3: Fórmulas -->
+                 <div class="item-card bg-white rounded-lg shadow-sm cursor-grab active:cursor-grabbing transition-all hover:shadow-md" draggable="true" data-shape="esfera" data-type="formula">
+                    <div class="text-xs font-medium text-gray-700 math-hidden" style="font-size: 0.65rem; line-height: 1;">
+                        \(V = \frac{4}{3}\pi r^3\)
+                    </div>
+                </div>
+                <div class="item-card bg-white rounded-lg shadow-sm cursor-grab active:cursor-grabbing transition-all hover:shadow-md" draggable="true" data-shape="semiesfera" data-type="formula">
+                    <div class="text-xs font-medium text-gray-700 math-hidden" style="font-size: 0.65rem; line-height: 1;">
+                        \(V = \frac{2}{3}\pi r^3\)
+                    </div>
+                </div>
+                <div class="item-card bg-white rounded-lg shadow-sm cursor-grab active:cursor-grabbing transition-all hover:shadow-md" draggable="true" data-shape="cilindro" data-type="formula">
+                    <div class="text-xs font-medium text-gray-700 math-hidden" style="font-size: 0.65rem; line-height: 1;">
+                        \(V = \pi r^2 h\)
+                    </div>
+                </div>
+                 <div class="item-card bg-white rounded-lg shadow-sm cursor-grab active:cursor-grabbing transition-all hover:shadow-md" draggable="true" data-shape="cone" data-type="formula">
+                    <div class="text-xs font-medium text-gray-700 math-hidden" style="font-size: 0.65rem; line-height: 1;">
+                        \(V = \frac{1}{3}\pi r^2 h\)
+                    </div>
+                </div>
+
+            </div> <!-- Fim da Container de Itens --></div>
+
+        <!-- Área de Feedback e Reset --><footer class="text-center mt-1">
+            <div id="feedback-message" class="text-lg font-semibold h-7 mb-1 transition-all"></div>
+            <!-- Botões de Ação do Footer -->
+            <div class="flex justify-center gap-4">
+                <button id="reset-button" class="bg-indigo-600 text-white px-5 py-1.5 rounded-lg font-semibold shadow-md hover:bg-indigo-700 transition-all hidden">
+                    Jogar Novamente
+                </button>
+                <!-- NOVO: Botão Nível 2 -->
+                <button id="start-level-2-button" class="bg-green-600 text-white px-5 py-1.5 rounded-lg font-semibold shadow-md hover:bg-green-700 transition-all hidden">
+                    Ir para o Nível 2
+                </button>
+            </div>
+        </footer>
+
+    </div> <!-- Fim do Container NÍVEL 1 -->
+
+</body>
+</html>
